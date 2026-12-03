@@ -1,5 +1,5 @@
-"""Keyboard backlight on Linux. Works across brands (IdeaPad 'platform',
-ThinkPad 'tpacpi', dell, asus...). Untested on real hardware so far.
+"""Keyboard backlight on Linux, for kernel LED drivers such as IdeaPad 'platform',
+ThinkPad 'tpacpi', dell, asus...
 
 1. /sys/class/leds/*::kbd_backlight: fastest, but writing needs root or a udev rule.
 2. UPower over D-Bus (org.freedesktop.UPower.KbdBacklight): no root needed.

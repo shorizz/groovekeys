@@ -1,5 +1,5 @@
 """Linux: record what's playing from the PipeWire/PulseAudio monitor of the
-default output (soundcard library). Untested on real hardware so far.
+default output (soundcard library).
 """
 import threading
 import time

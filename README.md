@@ -3,7 +3,7 @@
 Your laptop's keyboard backlight, flashing in time with whatever music is playing:
 Spotify, YouTube, games, anything. The idea comes from
 [QWERTYgroove](https://github.com/zaenae/QWERTYgroove) (macOS only); groovekeys
-brings it to Windows (and, untested so far, Linux).
+brings it to Windows.
 
 ![The groovekeys control page: a keyboard glowing white on the beat, the tempo, and a Start/Stop button](docs/screenshot.png)
 
@@ -19,8 +19,6 @@ brings it to Windows (and, untested so far, Linux).
 |---|---|
 | Lenovo IdeaPad / ThinkBook on Windows 10/11 (Lenovo's EnergyDrv driver) | ✅ tested on an IdeaPad Slim 5 (14IPH11) |
 | Speakers, wired and Bluetooth headphones | ✅ (Bluetooth delay is accounted for) |
-| Linux (`/sys/class/leds/*kbd_backlight`, or UPower) | written, **not tested yet** |
-| ThinkPad on Windows, other brands, RGB keyboards | not yet |
 
 No admin rights are needed.
 
@@ -77,14 +75,14 @@ powershell -ExecutionPolicy Bypass -File uninstall.ps1 -Settings   # removes the
 
 ## How it works
 
-1. **Ears** (`audio/`): records what's playing (WASAPI loopback on Windows,
-   PipeWire/PulseAudio monitor on Linux) and follows the default output device.
+1. **Ears** (`audio/`): records what's playing (WASAPI loopback) and follows the
+   default output device.
 2. **Brain**: `analysis.py` (ported from QWERTYgroove) finds drum hits;
    `livebeat.py` runs Beat This! on the last 30 s every few seconds and predicts
    the next beats; live kicks keep the prediction in sync.
-3. **Hands** (`lights/`): Lenovo EnergyDrv on Windows (~0.5 ms per switch, no
-   admin), sysfs/UPower on Linux. The in-between "Mid" level is made by flipping
-   Low/High 200 times a second.
+3. **Hands** (`lights/`): Lenovo's EnergyDrv driver (~0.5 ms per switch, no
+   admin). The in-between "Mid" level is made by flipping Low/High 200 times a
+   second.
 4. **Timing** (`timing.py`): each flash is timed for when the sound actually comes
    out of your speakers or headphones.
 
