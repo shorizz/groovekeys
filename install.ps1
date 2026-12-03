@@ -1,0 +1,126 @@
+<#
+groovekeys installer for Windows.
+
+    powershell -ExecutionPolicy Bypass -File install.ps1              # install and start
+    powershell -ExecutionPolicy Bypass -File install.ps1 -AlwaysOn    # ...and start with Windows
+    powershell -ExecutionPolicy Bypass -File install.ps1 -NoLaunch    # install only
+
+What it does (all inside your user account, no admin needed):
+  1. Finds the official python.org Python 3.12 (signed, so Windows Smart App
+     Control allows it), or installs it with winget.
+  2. Creates a private Python environment in %LOCALAPPDATA%\groovekeys\venv.
+  3. Installs groovekeys (from this folder) and its libraries into it.
+  4. Gets the Beat This! model (191 MB): copied from .\models if present, else
+     downloaded from Hugging Face; checked against its SHA-256 fingerprints.
+  5. Adds a Start menu entry "groovekeys" (and, with -AlwaysOn, a Startup entry).
+  6. Starts groovekeys.
+Remove it again with uninstall.ps1.
+#>
+param([switch]$AlwaysOn, [switch]$NoLaunch)
+
+$ErrorActionPreference = 'Stop'
+$App    = Join-Path $env:LOCALAPPDATA 'groovekeys'
+$Venv   = Join-Path $App 'venv'
+$Models = Join-Path $App 'models\beat_this'
+$Source = $PSScriptRoot
+$ModelUrl = 'https://huggingface.co/musetric/beat-this-onnx/resolve/main'
+$ModelFiles = [ordered]@{
+    'config.json'        = '966f271e9a44c8f1b9e438622b34165ecdf6df9adedc8a9c0a6f7fd9d3458cc2'
+    'mel-filterbank.bin' = '1ee975d96f44ccf2c3bfe37825c1c1f0b089f5703c7a12a84b1f0a3bce004533'
+    'beat_this.onnx'     = '1337dc6c21257ed6b803418efc320df42b5d8eb296ef16648ef60457cd4b9e55'
+}
+
+function Step($n, $text) { Write-Host "`n[$n/6] $text" -ForegroundColor Cyan }
+function Fail($text) { Write-Host "`n$text" -ForegroundColor Red; exit 1 }
+
+function Find-Python {
+    $candidates = @(
+        (Join-Path $env:LOCALAPPDATA 'Programs\Python\Python312\python.exe'),
+        (Join-Path $env:ProgramFiles 'Python312\python.exe')
+    )
+    foreach ($c in $candidates) { if (Test-Path $c) { return $c } }
+    $py = Get-Command py -ErrorAction SilentlyContinue
+    if ($py) {
+        $exe = & $py.Source -3.12 -c "import sys; print(sys.executable)" 2>$null
+        if ($LASTEXITCODE -eq 0 -and $exe -and (Test-Path $exe)) { return $exe }
+    }
+    return $null
+}
+
+function Hash-Ok($path, $sha) {
+    (Test-Path $path) -and ((Get-FileHash $path -Algorithm SHA256).Hash.ToLower() -eq $sha)
+}
+
+Write-Host "groovekeys installer" -ForegroundColor Yellow
+if (-not (Test-Path (Join-Path $Source 'pyproject.toml'))) { Fail "Run this from the groovekeys folder (pyproject.toml not found next to install.ps1)." }
+
+# ---------------------------------------------------------------- 1. Python
+Step 1 "Python 3.12 (official, signed)"
+$Python = Find-Python
+if (-not $Python) {
+    Write-Host "  Not found; installing it with winget (this can take a few minutes)..."
+    winget install --id Python.Python.3.12 -e --scope user --silent --accept-source-agreements --accept-package-agreements | Out-Null
+    $Python = Find-Python
+    if (-not $Python) { Fail "Couldn't install Python 3.12. Install it from https://www.python.org/downloads/ and run this again." }
+}
+$sig = Get-AuthenticodeSignature $Python
+if ($sig.Status -ne 'Valid') {
+    Write-Host "  Warning: $Python isn't validly signed ($($sig.Status)); Smart App Control may block it." -ForegroundColor Yellow
+}
+Write-Host "  $Python ($(& $Python --version))"
+
+# ---------------------------------------------------------------- 2. private environment
+Step 2 "Private Python environment in $Venv"
+New-Item -ItemType Directory -Force $App | Out-Null
+$VenvPy = Join-Path $Venv 'Scripts\python.exe'
+if (-not (Test-Path $VenvPy)) { & $Python -m venv $Venv; if ($LASTEXITCODE) { Fail "Couldn't create the environment." } }
+Write-Host "  ok"
+
+# ---------------------------------------------------------------- 3. groovekeys + libraries
+Step 3 "Installing groovekeys and its libraries (numpy, onnxruntime, ...)"
+# 'python -m pip', never pip.exe: Smart App Control blocks unsigned launcher .exe files.
+# Libraries: exactly the tested versions, each checked against its SHA-256 (requirements.lock.txt,
+# made with `uv export --no-dev --no-emit-project`), so a tampered or surprise-updated package is refused.
+$Lock = Join-Path $Source 'requirements.lock.txt'
+& $VenvPy -m pip install --disable-pip-version-check --quiet --require-hashes -r $Lock
+if ($LASTEXITCODE) { Fail "Installing the libraries failed (see the messages above)." }
+# groovekeys itself (force: same version number but newer code after an update)
+& $VenvPy -m pip install --disable-pip-version-check --quiet --force-reinstall --no-deps $Source
+if ($LASTEXITCODE) { Fail "Installing groovekeys failed (see the messages above)." }
+Write-Host "  ok"
+
+# ---------------------------------------------------------------- 4. beat model
+Step 4 "Beat model (Beat This!, MIT, ~191 MB)"
+New-Item -ItemType Directory -Force $Models | Out-Null
+$Local = Join-Path $Source 'models\beat_this'
+foreach ($f in $ModelFiles.Keys) {
+    $dest = Join-Path $Models $f
+    $sha = $ModelFiles[$f]
+    if (Hash-Ok $dest $sha) { Write-Host "  $f already there"; continue }
+    $here = Join-Path $Local $f
+    if (Hash-Ok $here $sha) { Copy-Item $here $dest -Force; Write-Host "  $f copied from this folder"; continue }
+    Write-Host "  downloading $f ..."
+    curl.exe -L --fail --retry 3 -s -S -o $dest "$ModelUrl/$f"
+    if (-not (Hash-Ok $dest $sha)) {
+        Remove-Item $dest -ErrorAction SilentlyContinue
+        Write-Host "  $f didn't download correctly. Beat following will be off; kick flashes still work." -ForegroundColor Yellow
+    }
+}
+
+# ---------------------------------------------------------------- 5. shortcuts
+Step 5 "Start menu entry$(if ($AlwaysOn) { ' + start with Windows' })"
+$code = "from groovekeys.startup import make_start_menu_entry, set_start_with_windows; make_start_menu_entry()"
+if ($AlwaysOn) { $code += "; set_start_with_windows(True)" }
+& $VenvPy -c $code
+if ($LASTEXITCODE) { Fail "Couldn't create the Start menu entry." }
+Write-Host "  'groovekeys' is in your Start menu"
+
+# ---------------------------------------------------------------- 6. go
+Step 6 "Done"
+$Pythonw = Join-Path $Venv 'Scripts\pythonw.exe'
+if ($NoLaunch) {
+    Write-Host "  Start it from the Start menu: groovekeys"
+} else {
+    Write-Host "  Starting groovekeys; your browser will open its control page."
+    Start-Process -FilePath $Pythonw -ArgumentList @('-m', 'groovekeys')
+}

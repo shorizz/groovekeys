@@ -1,0 +1,11 @@
+﻿probe/probe-report.txt
+probe/dither-report.txt
+probe/mid-report.txt
+probe/staircase-report.txt
+__pycache__/
+.venv/
+*.pyc
+video_test*/
+clean_audio/
+models/
+logs/

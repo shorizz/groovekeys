@@ -1,0 +1,28 @@
+[project]
+name = "groovekeys"
+version = "0.1.0"
+description = "Flash your laptop keyboard backlight in time with the music."
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=2.0",
+    "pyaudiowpatch>=0.2.12 ; sys_platform == 'win32'",
+    "soundcard>=0.4.3 ; sys_platform == 'linux'",
+    "jeepney>=0.8 ; sys_platform == 'linux'",
+    "onnxruntime>=1.18",
+]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.uv]
+# Use an installed, signed Python (python.org). Windows Smart App Control blocks
+# the unsigned python-build-standalone builds uv would otherwise download.
+python-preference = "only-system"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
