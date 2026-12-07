@@ -68,7 +68,7 @@ def main(argv=None):
 
     print(f"Keyboard: {light.name}")
     if not args.preview and not light.restores_exactly:
-        print("  (your light was on Auto; when you stop, it'll be turned off. Fn+Space brings Auto back)")
+        print("  (couldn't read your light's setting; it'll be turned off when you stop)")
     if beats:
         print(f"Beat following: {beats} (it needs ~9 s of music to learn the beat; kick flashes until then)")
     if args.log:

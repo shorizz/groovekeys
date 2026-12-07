@@ -1,6 +1,6 @@
 import pytest
 
-from groovekeys.timing import Scheduler, output_delay
+from groovekeys.timing import Scheduler, output_delay, predicted_delay
 
 
 def test_output_delay_subtracts_keyboard_and_pipeline_lag_and_clamps():
@@ -9,9 +9,11 @@ def test_output_delay_subtracts_keyboard_and_pipeline_lag_and_clamps():
     assert output_delay(2.0) == 0.6
 
 
-def test_bluetooth_assumes_at_least_170ms():
-    assert output_delay(0.040, bluetooth=True) == pytest.approx(0.120)
-    assert output_delay(0.300, bluetooth=True) == pytest.approx(0.250)
+def test_no_extra_wait_for_bluetooth():
+    # user's call: Bluetooth headphones are timed exactly like speakers
+    for latency in (0.030, 0.080):
+        assert output_delay(latency, bluetooth=True) == output_delay(latency)
+        assert predicted_delay(latency, bluetooth=True) == predicted_delay(latency)
 
 
 def test_scheduler_releases_values_in_order_after_delay():

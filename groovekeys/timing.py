@@ -1,8 +1,12 @@
-"""Makes each flash land when its sound actually comes out of the speakers.
+"""Makes each flash land when its sound comes out of the speakers.
 
-We read the audio a little before you hear it (much more on Bluetooth), so each
-light change waits for the output latency, minus the keyboard light's own lag.
-Based on the idea in QWERTYgroove's engine.py.
+We read the audio a little before you hear it, so each light change waits for the
+output latency, minus the keyboard light's own lag. Based on the idea in
+QWERTYgroove's engine.py.
+
+Bluetooth: there's no extra wait for Bluetooth headphones (user's call). They
+play sound ~0.1-0.2 s late, so the light may come slightly before the beat in
+the earbuds. To bring the wait back, set BLUETOOTH_LATENCY to ~0.17.
 """
 from collections import deque
 
@@ -13,7 +17,7 @@ KEYBOARD_LAG = 0.04
 # Capture chunks (~5 ms) + beat detection (~6 ms measured on synthetic kicks).
 PIPELINE_LAG = 0.01
 MAX_DELAY = 0.6            # never wait longer than this
-BLUETOOTH_LATENCY = 0.17   # the OS under-reports Bluetooth latency; assume at least this
+BLUETOOTH_LATENCY = 0.0    # extra wait assumed for Bluetooth; 0 = none (was 0.17)
 
 
 def output_delay(reported_latency, bluetooth=False):

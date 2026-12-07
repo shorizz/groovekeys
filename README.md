@@ -5,8 +5,20 @@ Spotify, YouTube, games, anything. The idea comes from
 [QWERTYgroove](https://github.com/zaenae/QWERTYgroove) (macOS only); groovekeys
 brings it to Windows.
 
-![The groovekeys control page: a keyboard glowing white on the beat, the tempo, and a Start/Stop button](docs/screenshot.png)
+Unlike an app you open, groovekeys becomes **part of your laptop**: no window, no
+buttons, nothing to start. Install it once and the keyboard follows the music from
+then on. Uninstalling is the off switch.
 
+- **Always there.** It starts with every login and runs invisibly. If something goes
+  wrong (say the sound device isn't ready yet), it quietly tries again.
+- **Gives the light back.** A few seconds after the music stops, your keyboard light
+  goes back to however you had it, Off, Low, High or Auto (Fn+Space works as usual). Music starts, it takes over.
+- **Stays out of your way.** Start typing and the flashing pauses; a couple of seconds
+  after you stop, it's back on the beat. (It only notices *that* you're typing, never
+  *what*: nothing is recorded.)
+- **Feels the song.** Quiet parts get soft flashes on every other beat, loud choruses
+  and drops get long, hard ones. It compares each part with the rest of the same song,
+  so it works at any volume.
 - **Follows the beat.** An AI beat tracker ([Beat This!](https://github.com/CPJKU/beat_this))
   finds the song's pulse and predicts the next beats, so flashes land right on
   time instead of chasing every drum hit.
@@ -18,7 +30,7 @@ brings it to Windows.
 | | Status |
 |---|---|
 | Lenovo IdeaPad / ThinkBook on Windows 10/11 (Lenovo's EnergyDrv driver) | ✅ tested on an IdeaPad Slim 5 (14IPH11) |
-| Speakers, wired and Bluetooth headphones | ✅ (Bluetooth delay is accounted for) |
+| Speakers, wired and Bluetooth headphones | ✅ |
 
 No admin rights are needed.
 
@@ -31,38 +43,31 @@ No admin rights are needed.
    ```
    It installs the official Python 3.12 if you don't have it, sets up a private
    environment in `%LOCALAPPDATA%\groovekeys`, downloads the beat model
-   (~191 MB, checked against its SHA-256 fingerprints), adds **groovekeys** to
-   the Start menu and starts it.
-   - `-AlwaysOn` also starts it with Windows.
-   - `-NoLaunch` installs without starting.
+   (~191 MB, checked against its SHA-256 fingerprints), adds groovekeys to your
+   Startup folder (runs at login, no window) and turns it on.
+   - `-NoLaunch` installs without turning it on now; it starts at your next login.
 
 Windows **Smart App Control** blocks unsigned programs, so groovekeys only runs
 through the signed python.org Python. You don't need to turn Smart App Control off.
 
 ## Use
 
-Start **groovekeys** from the Start menu. A control page opens in your browser at
-**http://groovekeys.localhost:4747** (the same address on every computer; it only
-ever reaches your own groovekeys):
+Just play music. There's nothing to tune: it flashes on every beat. It needs about
+9 seconds of a new song to learn the beat, and about a second to re-lock after you
+pause and resume; meanwhile it flashes on the kick drum.
 
-- a live picture of your keyboard, the song's tempo and your audio device
-- **Start / Stop**
-- **Start with Windows**: *always on*. It runs quietly in the background and
-  flashes whenever music plays; the Start menu entry then just opens its page.
-- **Quit groovekeys**
+To check on it (from the groovekeys folder):
 
-Without *Start with Windows*, closing the page stops groovekeys.
+```powershell
+& "$env:LOCALAPPDATA\groovekeys\venv\Scripts\python.exe" -m groovekeys --status
+```
 
-There's nothing to tune: it flashes on every beat. It needs about 9 seconds of a
-new song to learn the beat, and about a second to re-lock after you pause and
-resume; meanwhile it flashes on the kick drum.
+If something seems off, `%LOCALAPPDATA%\groovekeys\groovekeys.log` says what happened.
 
 ### Tips
 
-- If your light was on **Auto** before, groovekeys turns it off when it stops
-  (Windows can't set *Auto* back). Press **Fn+Space** to get *Auto* again.
-- On **Bluetooth** headphones the sound comes out ~170 ms late; groovekeys waits
-  for it automatically.
+- If your light was on **Auto**, it goes back to *Auto*.
+- If your light is **off**, groovekeys leaves it off. Turn it on (Fn+Space) and it joins in.
 - It uses about 10% of the CPU while music plays (the beat tracker runs every few
   seconds, less once the tempo is steady) and almost nothing when it's quiet.
 
@@ -85,6 +90,10 @@ powershell -ExecutionPolicy Bypass -File uninstall.ps1 -Settings   # removes the
    second.
 4. **Timing** (`timing.py`): each flash is timed for when the sound actually comes
    out of your speakers or headphones.
+5. **Always on** (`controller.py`, `main.py`, `startup.py`): runs from the Startup
+   folder with no window, checks itself every few seconds and restarts what stopped
+   working. Only one copy runs; `--status` / `--quit` reach it over a local
+   connection (`ipc.py`) that needs a secret key stored in your own user folder.
 
 ## Development
 
@@ -92,9 +101,9 @@ Needs [uv](https://docs.astral.sh/uv/) and the python.org Python 3.12.
 
 ```powershell
 uv sync
-uv run python -m groovekeys              # control page
-uv run python -m groovekeys.cli          # terminal version (--beats every|half|accent|off, --log FILE)
-uv run python -m groovekeys --preview    # without touching the keyboard
+uv run python -m groovekeys --preview    # run it here without touching the keyboard (Ctrl+C stops)
+uv run python -m groovekeys --status     # what the running copy is doing
+uv run python -m groovekeys.cli          # developer version (--beats every|half|accent|off, --log FILE)
 uv run python -m pytest                  # tests (not pytest.exe: Smart App Control blocks it)
 ```
 

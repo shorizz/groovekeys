@@ -11,6 +11,7 @@ import numpy as np
 
 from .analysis import Analyzer, HOP
 from .audio import Rechunker, open_capture
+from .energy import EnergyMeter
 from .timing import Scheduler, output_delay
 
 # Only the kick drum (40-150 Hz, also deep 808 bass) moves the keyboard: a full
@@ -31,6 +32,8 @@ SNARE_BLINKS = {"mode": "steps", "triggers": {"kick", "low"}, "soft": {"low"}, "
 
 FOLLOW_EVERY = 1.0     # seconds between checks for a new default output device
 SILENCE_GAP = 0.05     # no audio for this long = feed silence (WASAPI sends nothing when quiet)
+SOUND_RMS = 1e-4       # quieter than this (about -80 dB) counts as no music
+PAUSED_WAIT = 0.25     # while paused, wake this often (just to follow device changes)
 
 
 class Listener:
@@ -45,7 +48,12 @@ class Listener:
         self.running = False
         self.device_changes = 0
         self.error = None
+        self.last_sound = -1e9     # perf_counter time of the last audible chunk
         self.offset = 0.0          # user's sync nudge in seconds: + = light later, - = earlier
+        # paused (set by the engine when nothing has played for a while): silence is
+        # skipped instead of analysed, so a quiet laptop costs almost no CPU
+        self.paused = False
+        self.energy = EnergyMeter()  # how intense the music is (calm / normal / intense)
         # optional listeners, all called from the worker thread:
         self.on_audio = None       # f(samples, t, rate): every chunk of captured audio
         self.on_kick = None        # f(t): the analyzer's kick range fired
@@ -76,21 +84,31 @@ class Listener:
         self.running = False
         self.capture.stop()
 
+    def _process(self, samples, t):
+        kick_band = self.analyzer.bands[0][2]
+        for hop in self.rechunker.push(samples):
+            self.scheduler.push(t, self.analyzer.feed(hop))
+            if self.on_kick and kick_band.since == 0:
+                self.on_kick(t)
+        self.energy.feed(samples, self.analyzer.samplerate)
+        if self.on_audio:
+            self.on_audio(samples, t, self.analyzer.samplerate)
+
     def _run(self):
         next_follow = time.perf_counter() + FOLLOW_EVERY
         while self.running:
+            paused = self.paused
             try:
-                samples, t = self.chunks.get(timeout=SILENCE_GAP)
+                samples, t = self.chunks.get(timeout=PAUSED_WAIT if paused else SILENCE_GAP)
+                loud = len(samples) and float(np.sqrt(np.mean(samples * samples))) > SOUND_RMS
+                if loud:
+                    self.last_sound = t                # something audible is playing
             except queue.Empty:
                 t = time.perf_counter()
-                samples = np.zeros(int(SILENCE_GAP * self.analyzer.samplerate), dtype=np.float32)
-            kick_band = self.analyzer.bands[0][2]
-            for hop in self.rechunker.push(samples):
-                self.scheduler.push(t, self.analyzer.feed(hop))
-                if self.on_kick and kick_band.since == 0:
-                    self.on_kick(t)
-            if self.on_audio:
-                self.on_audio(samples, t, self.analyzer.samplerate)
+                loud = False
+                samples = None if paused else np.zeros(int(SILENCE_GAP * self.analyzer.samplerate), np.float32)
+            if loud or not paused:
+                self._process(samples, t)
             if t >= next_follow:
                 next_follow = t + FOLLOW_EVERY
                 try:

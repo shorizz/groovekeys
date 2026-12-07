@@ -17,6 +17,7 @@ SET_FUNCTION = 0x33           # payload = 0x33 | level << 16
 # GET status, low 16 bits (some models set 0x00010000 too): 1 off, 3 low, 5 high, 7 auto
 STATUS_TO_LEVEL = {1: 0, 3: 1, 5: 2}
 STATUS_AUTO = 7
+SET_AUTO = 3                  # SET "level 3" = Auto (tested on the IdeaPad Slim 5: reads back 0x10007)
 
 _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 _k32.CreateFileW.restype = wintypes.HANDLE
@@ -73,11 +74,20 @@ class LenovoEnergyDrv(Light):
 
     def get(self):
         status = decode_status(self.raw_status())
-        return status if isinstance(status, int) else None   # 'auto' can't be set back
+        return status if isinstance(status, int) else None
+
+    def mode(self):
+        return decode_status(self.raw_status())             # 0..2 or "auto"
+
+    def set_mode(self, mode):
+        if mode == "auto":
+            self._ioctl(SET_FUNCTION | (SET_AUTO << 16))
+        else:
+            super().set_mode(mode)
 
     @property
     def was_auto(self):
-        return self._original is None
+        return self._original == "auto"
 
     def set(self, level):
         if not 0 <= level <= self.levels:

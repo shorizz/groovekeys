@@ -1,22 +1,25 @@
 <#
 groovekeys installer for Windows.
 
-    powershell -ExecutionPolicy Bypass -File install.ps1              # install and start
-    powershell -ExecutionPolicy Bypass -File install.ps1 -AlwaysOn    # ...and start with Windows
-    powershell -ExecutionPolicy Bypass -File install.ps1 -NoLaunch    # install only
+    powershell -ExecutionPolicy Bypass -File install.ps1              # install and turn it on
+    powershell -ExecutionPolicy Bypass -File install.ps1 -NoLaunch    # install; it starts at next login
+
+Once installed, groovekeys is part of the laptop: it runs from every login on, with
+no window, and flashes the keyboard whenever music plays. Uninstalling (uninstall.ps1)
+is the off switch.
 
 What it does (all inside your user account, no admin needed):
   1. Finds the official python.org Python 3.12 (signed, so Windows Smart App
      Control allows it), or installs it with winget.
-  2. Creates a private Python environment in %LOCALAPPDATA%\groovekeys\venv.
+  2. Creates a private Python environment in %LOCALAPPDATA%\groovekeys\venv
+     (stopping a running groovekeys first when updating).
   3. Installs groovekeys (from this folder) and its libraries into it.
   4. Gets the Beat This! model (191 MB): copied from .\models if present, else
      downloaded from Hugging Face; checked against its SHA-256 fingerprints.
-  5. Adds a Start menu entry "groovekeys" (and, with -AlwaysOn, a Startup entry).
-  6. Starts groovekeys.
-Remove it again with uninstall.ps1.
+  5. Adds groovekeys to your Startup folder (runs at login, no window).
+  6. Starts it now.
 #>
-param([switch]$AlwaysOn, [switch]$NoLaunch)
+param([switch]$NoLaunch)
 
 $ErrorActionPreference = 'Stop'
 $App    = Join-Path $env:LOCALAPPDATA 'groovekeys'
@@ -73,6 +76,15 @@ Write-Host "  $Python ($(& $Python --version))"
 Step 2 "Private Python environment in $Venv"
 New-Item -ItemType Directory -Force $App | Out-Null
 $VenvPy = Join-Path $Venv 'Scripts\python.exe'
+# updating: stop the running copy first (it puts the light back), or end an old version
+if (Test-Path $VenvPy) { & $VenvPy -m groovekeys --quit 2>$null | Out-Null }
+$run = Join-Path $App 'running.json'
+if (Test-Path $run) {
+    try {
+        $old = Get-Process -Id ((Get-Content $run -Raw | ConvertFrom-Json).pid) -ErrorAction Stop
+        if ($old.ProcessName -like 'python*') { Stop-Process -Id $old.Id -Force; Start-Sleep -Milliseconds 500 }
+    } catch { }
+}
 if (-not (Test-Path $VenvPy)) { & $Python -m venv $Venv; if ($LASTEXITCODE) { Fail "Couldn't create the environment." } }
 Write-Host "  ok"
 
@@ -108,19 +120,18 @@ foreach ($f in $ModelFiles.Keys) {
 }
 
 # ---------------------------------------------------------------- 5. shortcuts
-Step 5 "Start menu entry$(if ($AlwaysOn) { ' + start with Windows' })"
-$code = "from groovekeys.startup import make_start_menu_entry, set_start_with_windows; make_start_menu_entry()"
-if ($AlwaysOn) { $code += "; set_start_with_windows(True)" }
-& $VenvPy -c $code
-if ($LASTEXITCODE) { Fail "Couldn't create the Start menu entry." }
-Write-Host "  'groovekeys' is in your Start menu"
+Step 5 "Runs at every login (Startup folder, no window)"
+& $VenvPy -c "from groovekeys.startup import install_autostart; install_autostart()"
+if ($LASTEXITCODE) { Fail "Couldn't add groovekeys to the Startup folder." }
+Write-Host "  ok"
 
 # ---------------------------------------------------------------- 6. go
-Step 6 "Done"
-$Pythonw = Join-Path $Venv 'Scripts\pythonw.exe'
+Step 6 "Turning it on"
 if ($NoLaunch) {
-    Write-Host "  Start it from the Start menu: groovekeys"
+    Write-Host "  It starts by itself the next time you log in."
 } else {
-    Write-Host "  Starting groovekeys; your browser will open its control page."
-    Start-Process -FilePath $Pythonw -ArgumentList @('-m', 'groovekeys')
+    Start-Process -FilePath (Join-Path $Venv 'Scripts\pythonw.exe') -ArgumentList @('-m', 'groovekeys')
+    Write-Host "  groovekeys is on. Play some music: your keyboard follows the beat."
 }
+Write-Host "  To check on it:  & '$VenvPy' -m groovekeys --status"
+Write-Host "  To remove it:    powershell -ExecutionPolicy Bypass -File uninstall.ps1"

@@ -27,22 +27,53 @@ class Light(ABC):
     def get(self):
         """Current level, or None if it can't be expressed as 0..levels (e.g. Auto)."""
 
+    def mode(self):
+        """The user's exact setting, to hand back later: normally the level, but a
+        driver can return more (Lenovo: "auto"). None = unknown."""
+        return self.get()
+
+    def set_mode(self, mode):
+        """Put back a setting from mode(). Unknown → off."""
+        self.set(mode if isinstance(mode, int) else 0)
+
     def remember(self):
-        """Save the current level so restore() can bring it back."""
+        """Save the user's current setting so give_back()/restore() can bring it back."""
         try:
-            self._original = self.get()
+            self._original = self.mode()
         except Exception:
             self._original = None
 
+    @property
+    def original(self):
+        """The user's own setting, as last remembered or adopted."""
+        return self._original
+
+    def adopt(self, mode):
+        """The user changed the light themselves (Fn+Space): that's their setting now."""
+        if mode is not None:
+            with self._lock:
+                self._original = mode
+
+    def give_back(self):
+        """Quiet for a while: put the user's setting back (Auto too) but keep the light
+        open, so groovekeys can take over again when music starts (see Engine idle)."""
+        with self._lock:
+            if self._restored:
+                return
+            try:
+                self.set_mode(self._original)
+            except Exception:
+                pass
+
     def restore(self):
         """Put the light back. Safe to call more than once and from any thread.
-        If the original level can't be set (e.g. Lenovo 'Auto'), turn it off."""
+        If the original setting is unknown, turn it off."""
         with self._lock:
             if self._restored:
                 return
             self._restored = True
             try:
-                self.set(self._original if self._original is not None else 0)
+                self.set_mode(self._original)
             except Exception:
                 pass
             self.close()

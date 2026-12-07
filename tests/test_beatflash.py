@@ -56,3 +56,24 @@ def test_a_new_beat_replaces_the_rest_of_the_last_flash():
 def test_rejects_unknown_pattern():
     with pytest.raises(ValueError):
         BeatFlasher("sometimes", top=2, rest=1)
+
+
+def test_calm_is_a_soft_flash_on_every_other_beat():
+    f = BeatFlasher("every", top=2, rest=1, mid=1.8)
+    for i in range(4):
+        f.add_beat(0.5 * i, i % 4, "calm")
+    tl = timeline(f)
+    assert [lv for _, lv in tl] == [1.8, 1] * 2              # beats 1 and 3, never High
+    assert [t for t, lv in tl if lv == 1.8] == [0.0, 1.0]
+
+
+def test_intense_holds_high_longer():
+    f = BeatFlasher("every", top=2, rest=1, mid=1.8)
+    f.add_beat(0.0, 0, "intense")
+    assert timeline(f) == [(0.0, 2), (0.15, 1.8), (0.27, 1)]
+
+
+def test_styles_only_change_every():
+    f = BeatFlasher("half", top=2, rest=1, mid=1.8)
+    f.add_beat(0.0, 0, "calm")
+    assert [lv for _, lv in timeline(f)] == [2, 1.8, 1]
