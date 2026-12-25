@@ -31,7 +31,8 @@ Third-party: Beat This! (beat tracking model)
 
 Optional beat following (groovekeys/beatthis.py, groovekeys/livebeat.py)
 uses the "Beat This!" model by Foscarin, Schlüter and Widmer (ISMIR 2024),
-https://github.com/CPJKU/beat_this, via the ONNX export of checkpoint final0 at
+https://github.com/CPJKU/beat_this, via the ONNX export of checkpoint final0 by OpenMIRLab (MIT) at
+https://huggingface.co/openmirlab/beat-this-onnx, with the mel filterbank from
 https://huggingface.co/musetric/beat-this-onnx. Its audio preprocessing and
 postprocessing are reimplemented here following the original code. The model
 files are downloaded separately and are not part of this repository.

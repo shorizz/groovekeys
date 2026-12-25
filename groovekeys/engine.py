@@ -2,12 +2,12 @@
 the keyboard light at the moment each beat comes out of the speakers.
 
 Two ways to find the beats:
-- kick flashes (always on): the analyzer's kick range, flashed as hits arrive.
-- beat following (optional, `beats="every" | "half" | "accent"`): Beat This!
-  finds the song's pulse every few seconds and predicts the next beats
-  (livebeat.py); while it's sure, flashes come from the predicted beats and the
-  kick flashes are ignored. At the start of a song, or when it isn't sure, the
-  kick flashes take over again.
+- beat following (`beats="every" | "half" | "accent"`, the app's way): Beat This!
+  finds the song's pulse every second or so and predicts the next beats
+  (livebeat.py). Flashes come only from the predicted beats; at the start of a
+  song (~2-4 s), after a pause, or when it isn't sure, the light just rests.
+- kick flashes (`beats=None`, or no model): the analyzer's kick range, flashed as
+  hits arrive.
 """
 import math
 import os
@@ -24,7 +24,13 @@ from .timing import predicted_delay
 TYPING_HOLD = 2.0         # after the last keypress, wait this long before flashing again
 USER_CHECK = 0.1          # how often to look for Fn+Space changes
 IDLE_SLEEP = 0.05         # the light thread's nap while the light is the user's
+LOG_MAX_LINES = 40_000    # flight log: start a fresh file after this many (~2 MB); one old one is kept
 LOOKAHEAD = 0.2           # schedule predicted beats this far ahead of their flash
+# User, 2026-12-26 (film test): "leave my light alone" while groovekeys isn't sure there's a
+# beat (films, talking, song intros): it takes the light only once the beat is sure, and hands
+# it back after this long without one.
+UNSURE_HOLD = 2.0
+BLINK = 0.12              # the on/off switch confirms with blinks this long (on: 1, off: 2)
 # The beat model would take every core for 1-2.5 s every few seconds; then the
 # light thread has to wait its turn and flashes come late (user: "a lot of
 # delays"). So the model gets a few cores and the light thread a high priority.
@@ -35,19 +41,25 @@ MODEL_THREADS = max(2, min(3, (os.cpu_count() or 4) // 2))
 
 class Engine:
     def __init__(self, light, settings=None, beats=None, log=None, model=None, idle_after=None,
-                 typing=None):
+                 typing=None, hotkey=None, enabled=True):
         """beats: None (kick flashes only) or a beatflash pattern. model: a loaded
         BeatThis to reuse; if given, the pattern can also be switched while running.
         idle_after: seconds of quiet after which the light is handed back to the user
         (their own level, Fn+Space works); groovekeys takes it again when music plays.
         None = always drive the light (developer tool).
         typing: a typingwatch.TypingWatch; while you type the light is handed back too
-        (needs idle_after)."""
+        (needs idle_after).
+        hotkey: a typingwatch.HotkeyWatch, the on/off switch; enabled: start switched on?
+        on_switch(on) is called when the shortcut flips it (to save the choice)."""
         self.light = light
         self.idle_after = idle_after
         self.typing = typing
         self.idle = idle_after is not None      # start idle: don't touch the light before music plays
-        self.idle_reason = "quiet" if self.idle else None   # quiet | typing
+        self.idle_reason = "quiet" if self.idle else None   # switched off | quiet | off | typing | unsure
+        self.hotkey = hotkey
+        self.enabled = enabled                  # the user's on/off switch
+        self.on_switch = None
+        self._unsure_since = None
         self._timer = False                     # holding Windows' 1 ms timer
         self._user_mode = None                  # the light's setting while it's the user's
         self._next_mode_read = 0.0
@@ -71,6 +83,9 @@ class Engine:
         self._log_file = None     # the window (instead of Ctrl+C) can't lose it
         self._log_lock = threading.Lock()
         self._t0 = time.perf_counter()
+        self._log_lines = 0
+        self._last_plan = None
+        self._last_style = None
         if log:
             os.makedirs(os.path.dirname(os.path.abspath(log)), exist_ok=True)
             self._log_file = open(log, "w", encoding="utf-8", buffering=1)
@@ -78,8 +93,17 @@ class Engine:
     def _log(self, kind, text):
         if self._log_file:
             with self._log_lock:
-                self._log_file.write(f"{time.perf_counter() - self._t0:8.3f}  {kind:9s} {text}\n")
+                if self._log_file is None:
+                    return
+                self._log_file.write(f"{time.strftime('%H:%M:%S')} {time.perf_counter() - self._t0:9.3f}  "
+                                     f"{kind:9s} {text}\n")
                 self._log_file.flush()
+                self._log_lines += 1
+                if self._log_lines >= LOG_MAX_LINES:     # keep it small: one old file, one new
+                    self._log_file.close()
+                    os.replace(self.log_path, self.log_path + ".old")
+                    self._log_file = open(self.log_path, "w", encoding="utf-8", buffering=1)
+                    self._log_lines = 0
 
     @property
     def device(self):
@@ -152,6 +176,7 @@ class Engine:
             "errors": self.light_errors,
             "idle": self.idle,
             "idle_reason": self.idle_reason,
+            "enabled": self.enabled,
             "energy": self.listener.energy.style,
         }
 
@@ -168,7 +193,16 @@ class Engine:
 
             def analysis(window_end, ms, n_beats, plan, why):
                 tempo = f"{60 / plan[1]:.1f} BPM, {plan[2]}/bar" if plan else "-"
-                self._log("analysis", f"{ms:.0f} ms, {n_beats} beats in window, plan: {tempo} ({why})")
+                shift = ""
+                old = self._last_plan
+                if plan and old:                     # how far the beat grid moved (the cause of skips/doubles)
+                    d = (plan[0] - old[0]) % old[1]
+                    d = d - old[1] if d > old[1] / 2 else d
+                    k = round((plan[0] - old[0]) / old[1])
+                    moved_bar = (old[3] + k) % old[2] != plan[3]
+                    shift = f", grid moved {d * 1000:+.0f} ms{', bar start moved' if moved_bar else ''}"
+                self._last_plan = plan
+                self._log("analysis", f"{ms:.0f} ms, {n_beats} beats in window, plan: {tempo} ({why}){shift}")
 
             def new_device(dev):
                 if self.live is None:
@@ -252,21 +286,70 @@ class Engine:
         (ctypes.windll.winmm.timeBeginPeriod if on else ctypes.windll.winmm.timeEndPeriod)(1)
         self._timer = on
 
+    def set_enabled(self, on):
+        """The on/off switch. Off: the light is the user's and nothing is analysed."""
+        on = bool(on)
+        if on == self.enabled:
+            return
+        self.enabled = on
+        self._log("switch", "switched on" if on else "switched off")
+        if self.on_switch:
+            try:
+                self.on_switch(on)
+            except Exception:
+                pass
+
+    def _confirm_blink(self, times):
+        """Blink the light `times` times to show the switch worked (not if the light is off)."""
+        try:
+            current = self.light.mode()
+        except Exception:
+            return
+        if current in (0, None):
+            return                                     # light off: hands off, even for this
+        other = 0 if current in (self.light.levels, "auto") else self.light.levels
+        for i in range(times):
+            if i:
+                time.sleep(BLINK)
+            self.light.set(other)
+            time.sleep(BLINK)
+            self.light.set_mode(current)
+        self.output.shown = None                       # whatever groovekeys shows next gets written
+
+    def _unsure(self, now):
+        """Following the beat, but not sure of one (yet): leave the light alone."""
+        if self.beats_mode is None or self.live is None:
+            return False                               # kick flashes: no beat to be sure of
+        if self.live.ready:
+            self._unsure_since = None
+            return False
+        if self._unsure_since is None:
+            self._unsure_since = now
+        return self.idle or now - self._unsure_since >= UNSURE_HOLD
+
     def _update_idle(self, now):
-        """Hand the light back after idle_after s of quiet or while you type; take it
-        again when music plays (and you've stopped typing). Returns idle."""
+        """Hand the light back when switched off, after idle_after s of quiet, while you
+        type or while there's no sure beat; take it again when there is one. Returns idle."""
         if self.idle_after is None:
             return False
+        switched = self.hotkey is not None and self.hotkey.pressed_now(now)
+        if switched:
+            self.set_enabled(not self.enabled)
         reason = None
-        if now - self.listener.last_sound > self.idle_after:
+        if not self.enabled:
+            reason = "switched off"
+        elif now - self.listener.last_sound > self.idle_after:
             reason = "quiet"
         elif self._light_is_off(now):
             reason = "off"                             # the user switched it off: leave it off
         elif self.typing is not None and self.typing.typed_within(TYPING_HOLD, now):
             reason = "typing"
-        self.listener.paused = reason == "quiet"       # typing: keep following the music underneath
+        elif self._unsure(now):
+            reason = "unsure"                          # film, talking, an intro: not a beat (yet)
+        # quiet / switched off: nothing analysed. typing / unsure: keep following underneath
+        self.listener.paused = reason in ("quiet", "switched off")
         if self.live is not None:                      # light off: no beat model running (CPU, fan)
-            self.live.enabled = self.beats_mode is not None and reason != "off"
+            self.live.enabled = self.beats_mode is not None and reason not in ("off", "switched off")
         if reason and not self.idle:
             self._check_user_change()                  # never write over a change they just made
             self.idle = True
@@ -287,6 +370,8 @@ class Engine:
             self._scheduled_until = -math.inf
             self._log("idle", "music: taking the light")
         self.idle_reason = reason
+        if switched:                                   # after handing back / taking over
+            self._confirm_blink(1 if self.enabled else 2)
         return self.idle
 
     # ---------------------------------------------------------------- show loop
@@ -320,15 +405,20 @@ class Engine:
                          and self.live.ready)            # paused or re-syncing: no beat flashes
             if following != self.following and self.live is not None:
                 why = "paused" if self.live.muted else ("re-syncing" if self.live.resync else self.live.why)
-                self._log("mode", "following the beat" if following else f"kick flashes ({why})")
+                self._log("mode", "following the beat" if following else f"resting, not sure of the beat ({why})")
             if following:
                 self._follow(now)
                 shown = self.flasher.due(now)
                 source = "beat"
-            else:
-                if self.following:                     # just lost the beat: back to kick flashes
+            elif self.beats_mode is not None and self.live is not None:
+                # not sure of the beat yet (start of a song, after a pause): rest, don't flash
+                # kicks (user, Chop Suey!: "it's even recognising bass guitar as beats")
+                if self.following:
                     self.flasher.clear()
-                    kick_steps.append(self.mapper.step)
+                self._scheduled_until = -math.inf
+                shown = [self.mapper.rest] if self.output.shown != self.mapper.rest else []
+                source = "rest"
+            else:                                      # no beat model: kick flashes
                 self._scheduled_until = -math.inf
                 shown = kick_steps
                 source = "kick"
@@ -348,7 +438,18 @@ class Engine:
     def _follow(self, now):
         """Schedule the predicted beats that flash within the next LOOKAHEAD seconds."""
         delay = self._beat_delay
-        after = max(self._scheduled_until, now - delay)          # never schedule beats already past
+        period = self.beat_period or 0.5
+        # never schedule beats already past, and each beat only once: the next one must be at
+        # least half a beat after the last scheduled one (a re-check that moves the grid later
+        # used to make the beat that just flashed count as new: a double flash)
+        after = max(self._scheduled_until + period / 2, now - delay)
         for t, position in self.live.upcoming(after, now - delay + LOOKAHEAD):
-            self.flasher.add_beat(t + delay, position, self.listener.energy.style)
+            style = self.listener.energy.style
+            if style != self._last_style:
+                self._log("energy", f"{style} (energy {self.listener.energy.energy:.2f})")
+                self._last_style = style
+            skipped = style == "calm" and position % 2
+            self._log("beat", f"beat {position + 1}, {style}{' (skipped: calm)' if skipped else ''}, "
+                              f"shows in {(t + delay - now) * 1000:.0f} ms")
+            self.flasher.add_beat(t + delay, position, style)
             self._scheduled_until = t

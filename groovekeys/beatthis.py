@@ -1,20 +1,26 @@
 """Beat This! (CPJKU, JKU Linz, ISMIR 2024) via onnxruntime: finds beats and
 downbeats in audio. MIT license, code and weights:
   Copyright (c) 2024 Institute of Computational Perception, JKU Linz, Austria.
-ONNX export of checkpoint final0 by musetric (huggingface.co/musetric/beat-this-onnx),
-files in models/beat_this/ (git-ignored; ~191 MB).
+ONNX export of the official checkpoint final0 by OpenMIRLab
+(huggingface.co/openmirlab/beat-this-onnx, MIT), which takes any number of frames, so a
+short window is fast (10 s of audio ~0.5 s on the IdeaPad, 30 s ~2 s). The mel filterbank
+comes from musetric's export (huggingface.co/musetric/beat-this-onnx). Files in
+models/beat_this/ (git-ignored; ~83 MB).
 
 Preprocessing follows beat_this/preprocessing.py exactly: mono 22050 Hz, STFT
 n_fft 1024 / hop 441 (50 frames/s), periodic Hann, centered with reflect padding,
 magnitude / sqrt(n_fft), 128 mel bands (the shipped filterbank), log1p(1000 x).
-The model takes fixed windows of 1500 frames (30 s); long audio is split with
-6-frame borders and stitched keeping the earlier chunk, like the reference code.
+Long audio is split into windows of 1500 frames (30 s) with 6-frame borders and
+stitched keeping the earlier chunk, like the reference code.
 Postprocessing is the reference "minimal" one: logit peaks > 0 within +-3 frames.
 """
 import os
 from pathlib import Path
 
 import numpy as np
+
+
+MODEL_FILE = "beat_this_final0.onnx"
 
 
 def find_model_dir():
@@ -24,7 +30,7 @@ def find_model_dir():
     if env:
         return Path(env) / "beat_this"
     repo = Path(__file__).resolve().parent.parent / "models" / "beat_this"
-    if (repo / "beat_this.onnx").exists():
+    if (repo / MODEL_FILE).exists():
         return repo
     return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "groovekeys" / "models" / "beat_this"
 
@@ -59,7 +65,7 @@ class BeatThis:
         opts.log_severity_level = 3          # errors only: the export has harmless unused-weight warnings
         if threads:
             opts.intra_op_num_threads = threads
-        self.session = ort.InferenceSession(str(Path(model_dir) / "beat_this.onnx"), opts,
+        self.session = ort.InferenceSession(str(Path(model_dir) / MODEL_FILE), opts,
                                             providers=["CPUExecutionProvider"])
         self.fb = np.fromfile(Path(model_dir) / "mel-filterbank.bin", dtype=np.float32).reshape(513, 128)
         self.window = (0.5 - 0.5 * np.cos(2 * np.pi * np.arange(N_FFT) / N_FFT)).astype(np.float32)
@@ -71,6 +77,11 @@ class BeatThis:
         idx = np.arange(N_FFT)[None, :] + HOP * np.arange(n)[:, None]
         mag = np.abs(np.fft.rfft(x[idx] * self.window, axis=1)) / np.sqrt(N_FFT)
         return np.log1p(1000.0 * (mag.astype(np.float32) @ self.fb)).astype(np.float32)
+
+    def run(self, spect):
+        """Beat and downbeat logits for a (frames, 128) spectrogram, in one go."""
+        b, d = self.session.run(["beat", "downbeat"], {"spect": np.asarray(spect, np.float32)[None]})
+        return b[0], d[0]
 
     def logits(self, spect):
         """Beat and downbeat logits per frame, for a spectrogram of any length."""

@@ -35,6 +35,10 @@ def describe(s):
         head = f"having trouble: {s['error']} (it keeps retrying)"
     elif not s.get("running"):
         head = "starting up"
+    elif s.get("idle") and s.get("idle_reason") == "switched off":
+        head = "switched off (press Ctrl+Alt+G to switch it on)"
+    elif s.get("idle") and s.get("idle_reason") == "unsure":
+        head = "hearing sound but no steady beat (a film or talking?): your keyboard light is yours"
     elif s.get("idle") and s.get("idle_reason") == "off":
         head = "your keyboard light is off, so it stays off (turn it on with Fn+Space and it joins in)"
     elif s.get("idle") and s.get("idle_reason") == "typing":
@@ -44,7 +48,7 @@ def describe(s):
     elif s.get("following"):
         head = f"following the beat at {s.get('bpm')} BPM"
     else:
-        head = "listening for the beat (flashing on kick drums meanwhile)"
+        head = "listening for the beat (light resting until it is sure)"
     lines = [f"groovekeys is running: {head}"]
     if s.get("running") and not s.get("idle") and s.get("energy"):
         lines.append(f"  energy: {s['energy']}")

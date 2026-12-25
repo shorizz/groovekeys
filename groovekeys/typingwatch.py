@@ -47,3 +47,44 @@ class TypingWatch:
             except Exception:
                 self.pressed = None             # can't check: behave as if nobody types
         return now - self.last_typed <= seconds
+
+
+# The on/off switch (user, 2026-12-26: "groovekeys gets activated even when im watching a
+# movie... a switch on and off whenever i want"): Ctrl+Alt+G. Same privacy as above: it only
+# asks "are these three keys held right now?".
+HOTKEY = (0x11, 0x12, 0x47)        # Ctrl, Alt, G
+HOTKEY_NAME = "Ctrl+Alt+G"
+HOTKEY_POLL = 0.03
+
+
+def windows_hotkey_check(keys=HOTKEY):
+    """A function that says whether the whole shortcut is held down right now, or None."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    get = ctypes.windll.user32.GetAsyncKeyState
+    get.restype = ctypes.c_short
+    return lambda: all(get(vk) & 0x8000 for vk in keys)
+
+
+class HotkeyWatch:
+    """pressed_now() is True once per press of the shortcut (when it goes down)."""
+
+    def __init__(self, held=None, clock=time.perf_counter):
+        self.held = held if held is not None else windows_hotkey_check()
+        self.clock = clock
+        self._down = False
+        self._next_poll = -1e9
+
+    def pressed_now(self, now=None):
+        now = self.clock() if now is None else now
+        if self.held is None or now < self._next_poll:
+            return False
+        self._next_poll = now + HOTKEY_POLL
+        try:
+            down = bool(self.held())
+        except Exception:
+            self.held = None
+            return False
+        was, self._down = self._down, down
+        return down and not was

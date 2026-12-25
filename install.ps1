@@ -14,7 +14,7 @@ What it does (all inside your user account, no admin needed):
   2. Creates a private Python environment in %LOCALAPPDATA%\groovekeys\venv
      (stopping a running groovekeys first when updating).
   3. Installs groovekeys (from this folder) and its libraries into it.
-  4. Gets the Beat This! model (191 MB): copied from .\models if present, else
+  4. Gets the Beat This! model (83 MB): copied from .\models if present, else
      downloaded from Hugging Face; checked against its SHA-256 fingerprints.
   5. Adds groovekeys to your Startup folder (runs at login, no window).
   6. Starts it now.
@@ -26,11 +26,13 @@ $App    = Join-Path $env:LOCALAPPDATA 'groovekeys'
 $Venv   = Join-Path $App 'venv'
 $Models = Join-Path $App 'models\beat_this'
 $Source = $PSScriptRoot
-$ModelUrl = 'https://huggingface.co/musetric/beat-this-onnx/resolve/main'
+# The model: OpenMIRLab's export of the official final0 weights (takes any length of audio, so a
+# short window is fast); the mel filterbank from musetric's export. File = (SHA-256, where from).
 $ModelFiles = [ordered]@{
-    'config.json'        = '966f271e9a44c8f1b9e438622b34165ecdf6df9adedc8a9c0a6f7fd9d3458cc2'
-    'mel-filterbank.bin' = '1ee975d96f44ccf2c3bfe37825c1c1f0b089f5703c7a12a84b1f0a3bce004533'
-    'beat_this.onnx'     = '1337dc6c21257ed6b803418efc320df42b5d8eb296ef16648ef60457cd4b9e55'
+    'mel-filterbank.bin'   = @('1ee975d96f44ccf2c3bfe37825c1c1f0b089f5703c7a12a84b1f0a3bce004533',
+                               'https://huggingface.co/musetric/beat-this-onnx/resolve/main')
+    'beat_this_final0.onnx' = @('44405c59fe2448e89bada9b2aba865268f510a4e7643cec91023fdf92497981d',
+                               'https://huggingface.co/openmirlab/beat-this-onnx/resolve/main')
 }
 
 function Step($n, $text) { Write-Host "`n[$n/6] $text" -ForegroundColor Cyan }
@@ -102,17 +104,17 @@ if ($LASTEXITCODE) { Fail "Installing groovekeys failed (see the messages above)
 Write-Host "  ok"
 
 # ---------------------------------------------------------------- 4. beat model
-Step 4 "Beat model (Beat This!, MIT, ~191 MB)"
+Step 4 "Beat model (Beat This!, MIT, ~83 MB)"
 New-Item -ItemType Directory -Force $Models | Out-Null
 $Local = Join-Path $Source 'models\beat_this'
 foreach ($f in $ModelFiles.Keys) {
     $dest = Join-Path $Models $f
-    $sha = $ModelFiles[$f]
+    $sha, $url = $ModelFiles[$f]
     if (Hash-Ok $dest $sha) { Write-Host "  $f already there"; continue }
     $here = Join-Path $Local $f
     if (Hash-Ok $here $sha) { Copy-Item $here $dest -Force; Write-Host "  $f copied from this folder"; continue }
     Write-Host "  downloading $f ..."
-    curl.exe -L --fail --retry 3 -s -S -o $dest "$ModelUrl/$f"
+    curl.exe -L --fail --retry 3 -s -S -o $dest "$url/$f"
     if (-not (Hash-Ok $dest $sha)) {
         Remove-Item $dest -ErrorAction SilentlyContinue
         Write-Host "  $f didn't download correctly. Beat following will be off; kick flashes still work." -ForegroundColor Yellow

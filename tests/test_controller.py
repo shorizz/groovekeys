@@ -13,14 +13,14 @@ def private_files(tmp_path, monkeypatch):
 
 
 def test_settings_are_cleaned():
-    assert ctl.clean({"offset": 50, "pattern": "half", "autostart": False}) == {"bt_offset_ms": 0}
+    assert ctl.clean({"offset": 50, "pattern": "half", "autostart": False}) == {"bt_offset_ms": 0, "enabled": True}
     assert ctl.clean({"bt_offset_ms": -9999})["bt_offset_ms"] == -400
     assert ctl.clean({"bt_offset_ms": "nonsense"})["bt_offset_ms"] == 0
 
 
 def test_settings_round_trip(tmp_path):
     ctl.save_settings({"bt_offset_ms": -80})
-    assert ctl.load_settings() == {"bt_offset_ms": -80}
+    assert ctl.load_settings() == {"bt_offset_ms": -80, "enabled": True}
     (tmp_path / "settings.json").write_text("not json")
     assert ctl.load_settings() == ctl.DEFAULTS
 
@@ -90,3 +90,12 @@ def test_bluetooth_timing_only_applies_to_bluetooth():
     e.bt_offset = -0.12
     assert e._device_offset(Device("x", "Earbuds", True, 48000)) == pytest.approx(-0.12)
     assert e._device_offset(Device("y", "Speakers", False, 48000)) == 0.0
+
+
+def test_the_switch_is_remembered():
+    c = ctl.Controller(preview=True)
+    c._switched(False)
+    assert ctl.load_settings()["enabled"] is False          # off stays off after a restart
+    assert ctl.Controller(preview=True).settings["enabled"] is False
+    c._switched(True)
+    assert ctl.load_settings()["enabled"] is True

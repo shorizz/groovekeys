@@ -1,9 +1,10 @@
 """Runs groovekeys in the background: loads the beat model, keeps the engine going
 (restarting it if anything goes wrong), and remembers settings.
 
-There is nothing to start or stop: once installed, groovekeys runs from login on,
-takes the keyboard light while music plays and hands it back when it's quiet.
-Uninstalling is the off switch. Settings: %APPDATA%/groovekeys/settings.json.
+Once installed, groovekeys runs from login on, takes the keyboard light while music
+with a steady beat plays and hands it back otherwise. Ctrl+Alt+G switches it off and
+on (remembered across restarts); uninstalling removes it.
+Settings: %APPDATA%/groovekeys/settings.json.
 Log (for troubleshooting): %LOCALAPPDATA%/groovekeys/groovekeys.log.
 """
 import json
@@ -18,15 +19,18 @@ from .lights import NoLight, open_light
 SETTINGS_FILE = Path(os.environ.get("APPDATA") or Path.home()) / "groovekeys" / "settings.json"
 LOG_FILE = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "groovekeys" / "groovekeys.log"
 LOG_MAX = 200_000          # bytes; the log starts over when bigger
-# One mode, nothing to tune (user's call): flash on every beat, sync at 0 ms. Kick
-# flashes still run behind the scenes while it learns or re-locks the beat, and
-# take over completely if the beat model isn't available.
+# Flight log: every flash and beat-grid change, to see what happened when something
+# looked wrong ("at 9:41 it flashed off the beat"). Small, local, starts over itself.
+FLIGHT_LOG = LOG_FILE.with_name("flight.txt")
+# One mode, nothing to tune (user's call): flash on every beat, sync at 0 ms. While it isn't
+# sure of a beat the light stays the user's; kick flashes only if the beat model is missing.
 PATTERN = "every"
 IDLE_AFTER = 5.0           # seconds of quiet before the light goes back to the user
 CHECK_EVERY = 5.0          # seconds between health checks / settings reloads
 # bt_offset_ms: timing for Bluetooth headphones only (- = light earlier), measured by
 # `python -m groovekeys.calibrate`. Picked up within CHECK_EVERY seconds.
-DEFAULTS = {"bt_offset_ms": 0}
+# enabled: the Ctrl+Alt+G switch (off stays off after a restart, user's call).
+DEFAULTS = {"bt_offset_ms": 0, "enabled": True}
 
 
 def load_settings():
@@ -46,6 +50,7 @@ def clean(s):
         out["bt_offset_ms"] = int(min(400, max(-400, float(s.get("bt_offset_ms", 0)))))
     except (TypeError, ValueError):
         pass
+    out["enabled"] = s.get("enabled", True) is not False
     return out
 
 
@@ -111,9 +116,10 @@ class Controller:
                 self._fail(f"No keyboard light I can control: {e}")
                 return
             beats = PATTERN if self.model is not None else None   # no model: kick flashes only
-            from .typingwatch import TypingWatch
-            engine = Engine(light, beats=beats, model=self.model, idle_after=IDLE_AFTER,
-                            typing=TypingWatch())
+            from .typingwatch import HotkeyWatch, TypingWatch
+            engine = Engine(light, beats=beats, model=self.model, idle_after=IDLE_AFTER, log=str(FLIGHT_LOG),
+                            typing=TypingWatch(), hotkey=HotkeyWatch(), enabled=self.settings["enabled"])
+            engine.on_switch = self._switched
             engine.bt_offset = self.settings["bt_offset_ms"] / 1000.0
             try:
                 engine.start()
@@ -125,6 +131,14 @@ class Controller:
             self.light_name = light.name
             self.error = None
             log(f"running: {light.name}, listening to {engine.device.name if engine.device else '?'}")
+
+    def _switched(self, on):
+        """Ctrl+Alt+G was pressed: remember the choice (it survives a restart)."""
+        s = load_settings()
+        s["enabled"] = on
+        save_settings(s)
+        self.settings = s
+        log("switched on" if on else "switched off")
 
     def _fail(self, why):
         if why != self.error:                      # don't fill the log with the same line

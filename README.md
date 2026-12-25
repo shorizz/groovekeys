@@ -7,12 +7,15 @@ brings it to Windows.
 
 Unlike an app you open, groovekeys becomes **part of your laptop**: no window, no
 buttons, nothing to start. Install it once and the keyboard follows the music from
-then on. Uninstalling is the off switch.
+then on. Press **Ctrl+Alt+G** to switch it off (watching a film?) and again to switch it
+back on; the light blinks twice for off, once for on, and off stays off until you press it again.
 
 - **Always there.** It starts with every login and runs invisibly. If something goes
   wrong (say the sound device isn't ready yet), it quietly tries again.
 - **Gives the light back.** A few seconds after the music stops, your keyboard light
   goes back to however you had it, Off, Low, High or Auto (Fn+Space works as usual). Music starts, it takes over.
+- **Only for music.** Films, videos and talking don't make it flash: it takes the light
+  only once it's sure there's a steady beat.
 - **Stays out of your way.** Start typing and the flashing pauses; a couple of seconds
   after you stop, it's back on the beat. (It only notices *that* you're typing, never
   *what*: nothing is recorded.)
@@ -43,7 +46,7 @@ No admin rights are needed.
    ```
    It installs the official Python 3.12 if you don't have it, sets up a private
    environment in `%LOCALAPPDATA%\groovekeys`, downloads the beat model
-   (~191 MB, checked against its SHA-256 fingerprints), adds groovekeys to your
+   (~83 MB, checked against its SHA-256 fingerprints), adds groovekeys to your
    Startup folder (runs at login, no window) and turns it on.
    - `-NoLaunch` installs without turning it on now; it starts at your next login.
 
@@ -68,8 +71,8 @@ If something seems off, `%LOCALAPPDATA%\groovekeys\groovekeys.log` says what hap
 
 - If your light was on **Auto**, it goes back to *Auto*.
 - If your light is **off**, groovekeys leaves it off. Turn it on (Fn+Space) and it joins in.
-- It uses about 10% of the CPU while music plays (the beat tracker runs every few
-  seconds, less once the tempo is steady) and almost nothing when it's quiet.
+- It uses about 10% of the CPU while music plays (the beat tracker looks every second or
+  so) and almost nothing when it's quiet or switched off.
 
 ## Uninstall
 
@@ -130,6 +133,7 @@ Tools used while tuning:
   the analysis code in `groovekeys/analysis.py`.
 - [Beat This!](https://github.com/CPJKU/beat_this) by Foscarin, Schlüter and Widmer,
   Institute of Computational Perception, JKU Linz (MIT); ONNX export by
+  [OpenMIRLab](https://huggingface.co/openmirlab/beat-this-onnx) (MIT), mel filterbank from
   [musetric](https://huggingface.co/musetric/beat-this-onnx).
 - [SaltwaterC/KeyboardBacklightForLenovo](https://github.com/SaltwaterC/KeyboardBacklightForLenovo)
   (MIT): how to talk to Lenovo's EnergyDrv.

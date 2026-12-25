@@ -85,6 +85,7 @@ def paused_and_resumed(pause=1.0):
     lb = make()
     beats = np.arange(0.0, 10.0, 0.5)
     lb._plan_from(beats, beats[::4], window_end=10.0)
+    lb._plan_from(beats, beats[::4], window_end=10.0)     # two re-checks agreed: trusted
     t = feed_silence(lb, 10.0, pause)
     t += 0.05
     lb.feed(np.full(2400, 0.1, np.float32), t, 48000)
@@ -97,14 +98,12 @@ def test_after_resume_it_waits_to_relock_instead_of_flashing_the_old_grid():
     assert lb.plan[1] == pytest.approx(0.5, abs=1e-3)      # tempo remembered
 
 
-def test_two_kicks_one_beat_apart_relock_the_grid():
+def test_kicks_dont_relock_after_a_pause_only_the_model_does():
     lb, t = paused_and_resumed()
+    plan = lb.plan
     lb.nudge(t + 0.13)                                     # song came back at a new phase
-    assert lb.resync
-    lb.nudge(t + 0.63)                                     # 0.5 s later: one beat
-    assert lb.ready
-    up = [b for b, _ in lb.upcoming(t + 0.64, t + 2.2)]
-    assert up == pytest.approx([t + 1.13, t + 1.63, t + 2.13], abs=1e-6)
+    lb.nudge(t + 0.63)                                     # 0.5 s later: one beat (or a bass note)
+    assert lb.resync and not lb.ready and lb.plan == plan
 
 
 def test_random_kicks_dont_relock():
@@ -125,9 +124,9 @@ def test_recheck_after_resume_ignores_beats_from_before_the_pause():
 
 def test_new_song_after_resume_needs_enough_beats():
     lb, t = paused_and_resumed()
-    new = t + 0.2 + np.arange(0, 4) * 0.4                  # a different tempo, only 4 beats
+    new = t + 0.2 + np.arange(0, 3) * 0.4                  # a different tempo, only 3 beats
     lb._plan_from(new, np.array([]), window_end=new[-1] + 0.6)
-    assert lb.resync and not lb.ready                      # not trusted yet: kick flashes go on
+    assert lb.resync and not lb.ready                      # not trusted yet: the light rests
 
 
 def test_long_silence_forgets_the_beat():
@@ -138,20 +137,27 @@ def test_long_silence_forgets_the_beat():
     assert lb.muted and lb.plan is None
 
 
-def test_analyses_slow_down_once_the_tempo_holds_and_speed_up_when_lost():
+def test_looks_often_until_sure_then_settles():
     from groovekeys.livebeat import ANALYZE_EVERY, ANALYZE_LEARNING, ANALYZE_STEADY
     lb = make()
     assert lb.next_wait() == ANALYZE_LEARNING                 # no plan yet
     beats = np.arange(0.0, 10.0, 0.5)
     lb._plan_from(beats, beats[::4], window_end=10.0)
-    assert lb.next_wait() == ANALYZE_EVERY                    # 1 steady run
-    assert lb.next_wait() == ANALYZE_EVERY                    # 2
-    assert lb.next_wait() == ANALYZE_STEADY                   # 3 in a row: relax
-    faster = np.arange(0.0, 10.0, 0.45)
-    lb._plan_from(faster, faster[::4], window_end=10.0)
-    assert lb.next_wait() == ANALYZE_EVERY                    # tempo changed: look more often
+    assert lb.next_wait() == ANALYZE_LEARNING                 # a first guess: check again soon
+    lb._plan_from(beats, beats[::4], window_end=10.0)
+    assert lb.ready and lb.next_wait() == ANALYZE_EVERY       # two looks agreed: sure
+    lb.next_wait()
+    assert lb.next_wait() == ANALYZE_STEADY                   # tempo held 3 runs
     lb.plan = None
-    assert lb.next_wait() == ANALYZE_LEARNING
+    assert lb.next_wait() == ANALYZE_LEARNING                 # lost: look often again
+
+
+def test_first_beats_after_two_seconds_are_enough():
+    lb = make()
+    beats = np.arange(0.1, 2.0, 0.47)                         # 4 beats in the first 2 s
+    lb._plan_from(beats, np.array([]), window_end=2.0)
+    lb._plan_from(beats, np.array([]), window_end=2.0)
+    assert lb.ready and lb.plan[1] == pytest.approx(0.47, abs=1e-3)
 
 
 def test_resampler_keeps_the_right_amount_of_audio():
@@ -168,3 +174,56 @@ def test_feed_makes_50_frames_per_second():
     assert len(lb.frames) == pytest.approx(100, abs=2)
     gaps = np.diff(np.array(lb.frame_times))
     assert np.median(gaps) == pytest.approx(0.02, abs=1e-3)
+
+
+def test_one_stray_beat_does_not_tilt_the_tempo():
+    from groovekeys.livebeat import fit_grid
+    rng = np.random.default_rng(0)
+    beats = np.arange(24) * 0.512 + rng.normal(0, 0.008, 24)      # ~117 BPM, 8 ms model jitter
+    beats = np.sort(np.append(beats, [beats[17] + 0.23]))          # a stray off-beat detection
+    anchor, period, wobble, used = fit_grid(beats, 0.512)
+    assert abs(period - 0.512) < 0.002                             # tempo within 0.4%
+    assert abs(anchor - 23 * 0.512) < 0.015 and wobble < 0.05
+    assert len(used) == 24                                         # the stray one was left out
+
+
+def test_each_beat_is_scheduled_once_even_when_the_grid_moves_later():
+    from groovekeys.engine import Engine
+    from groovekeys.lights import PreviewLight
+
+    class Live:
+        plan = (10.0, 0.5, 4, 0)
+        def upcoming(self, after, until):
+            a, p = self.plan[0], self.plan[1]
+            k = int(np.floor((after - a) / p)) + 1
+            out = []
+            while a + k * p <= until:
+                out.append((a + k * p, k % 4)); k += 1
+            return out
+
+    e = Engine(PreviewLight(), beats="every")
+    from groovekeys.beatflash import BeatFlasher
+    e.flasher = BeatFlasher("every", top=2, rest=1, mid=1.8)
+    e.live = Live()
+    e.beats_mode = "every"
+    e._beat_delay = 0.0
+    added = []
+    e.flasher.add_beat = lambda at, pos, style="normal": added.append(round(at, 3))
+    for i in range(80):                                            # 8 s, every 10 ms
+        now = 10.0 + i * 0.01
+        if i == 30:
+            e.live.plan = (10.08, 0.5, 4, 0)                       # a re-check moves the grid 80 ms later
+        e._follow(now)
+    assert added == sorted(set(added))                             # no beat twice
+    assert all(b - a > 0.25 for a, b in zip(added, added[1:]))     # no double flashes
+
+
+def test_a_first_guess_is_not_followed_until_a_recheck_agrees():
+    lb = make()
+    beats = np.arange(0.0, 10.0, 0.5)
+    lb._plan_from(beats, beats[::4], window_end=10.0)
+    assert lb.plan is not None and not lb.ready            # one guess: kick flashes still
+    lb._plan_from(beats * 1.04, beats[::4] * 1.04, window_end=10.4)
+    assert not lb.ready                                    # 4% different tempo: disagrees
+    lb._plan_from(beats * 1.04, beats[::4] * 1.04, window_end=10.4)
+    assert lb.ready                                        # same again: follow it

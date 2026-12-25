@@ -26,8 +26,8 @@ def beat_model_problem():
         import onnxruntime  # noqa: F401
     except ImportError:
         return "onnxruntime isn't installed"
-    from .beatthis import MODEL_DIR
-    missing = [f for f in ("beat_this.onnx", "mel-filterbank.bin") if not (MODEL_DIR / f).exists()]
+    from .beatthis import MODEL_DIR, MODEL_FILE
+    missing = [f for f in (MODEL_FILE, "mel-filterbank.bin") if not (MODEL_DIR / f).exists()]
     return f"model files missing in {MODEL_DIR} ({', '.join(missing)})" if missing else None
 
 
