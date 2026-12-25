@@ -7,8 +7,7 @@ brings it to Windows.
 
 Unlike an app you open, groovekeys becomes **part of your laptop**: no window, no
 buttons, nothing to start. Install it once and the keyboard follows the music from
-then on. Press **Ctrl+Alt+G** to switch it off (watching a film?) and again to switch it
-back on; the light blinks twice for off, once for on, and off stays off until you press it again.
+then on, and **Ctrl+Alt+G** switches it off and on whenever you like.
 
 - **Always there.** It starts with every login and runs invisibly. If something goes
   wrong (say the sound device isn't ready yet), it quietly tries again.
@@ -24,7 +23,8 @@ back on; the light blinks twice for off, once for on, and off stays off until yo
   so it works at any volume.
 - **Follows the beat.** An AI beat tracker ([Beat This!](https://github.com/CPJKU/beat_this))
   finds the song's pulse and predicts the next beats, so flashes land right on
-  time instead of chasing every drum hit.
+  time instead of chasing every drum hit (or the bass guitar). It re-checks every
+  second or so, so it keeps up with bands that speed up and slow down.
 - **Nothing to set up for your sound.** It listens to what your computer plays.
   It never changes your audio devices, so a crash can't break your sound.
 
@@ -56,16 +56,32 @@ through the signed python.org Python. You don't need to turn Smart App Control o
 ## Use
 
 Just play music. There's nothing to tune: it flashes on every beat. It needs about
-9 seconds of a new song to learn the beat, and about a second to re-lock after you
-pause and resume; meanwhile it flashes on the kick drum.
+3-5 seconds of a new song to be sure of the beat (a little longer for intros without
+drums), and a second or two after you pause and resume. Until it's sure, your light
+stays exactly as you had it.
 
-To check on it (from the groovekeys folder):
+### Switch it off and on
+
+Press **Ctrl+Alt+G**. The light blinks twice when it switches off and once when it
+switches back on (no blink if your light is off). While it's off, the light is
+yours and groovekeys uses almost no CPU. Off stays off, even after a restart, until
+you press Ctrl+Alt+G again.
+
+### Check on it
+
+From any PowerShell window:
 
 ```powershell
 & "$env:LOCALAPPDATA\groovekeys\venv\Scripts\python.exe" -m groovekeys --status
 ```
 
-If something seems off, `%LOCALAPPDATA%\groovekeys\groovekeys.log` says what happened.
+It says whether it's following the beat, waiting for music, switched off, or hearing
+sound without a beat (a film, say).
+
+If something seems off, `%LOCALAPPDATA%\groovekeys\groovekeys.log` says what happened,
+and `%LOCALAPPDATA%\groovekeys\flight.txt` records every beat, flash and beat-check
+(with the time), so you can look up what it did when something looked wrong. Both stay
+on your laptop and stay small.
 
 ### Tips
 
@@ -86,8 +102,10 @@ powershell -ExecutionPolicy Bypass -File uninstall.ps1 -Settings   # removes the
 1. **Ears** (`audio/`): records what's playing (WASAPI loopback) and follows the
    default output device.
 2. **Brain**: `analysis.py` (ported from QWERTYgroove) finds drum hits;
-   `livebeat.py` runs Beat This! on the last 30 s every few seconds and predicts
-   the next beats; live kicks keep the prediction in sync.
+   `livebeat.py` runs Beat This! on the last 12 s of sound every second or so
+   (twice a second while it's still learning), fits a steady beat grid to what it
+   finds and predicts the next beats; two checks in a row must agree before it
+   flashes, and live kicks keep the prediction in sync in between.
 3. **Hands** (`lights/`): Lenovo's EnergyDrv driver (~0.5 ms per switch, no
    admin). The in-between "Mid" level is made by flipping Low/High 200 times a
    second.
@@ -97,6 +115,9 @@ powershell -ExecutionPolicy Bypass -File uninstall.ps1 -Settings   # removes the
    folder with no window, checks itself every few seconds and restarts what stopped
    working. Only one copy runs; `--status` / `--quit` reach it over a local
    connection (`ipc.py`) that needs a secret key stored in your own user folder.
+6. **Manners** (`engine.py`, `typingwatch.py`): hands the light back when it's quiet,
+   while you type, when there's no steady beat, and when switched off with
+   Ctrl+Alt+G (saved in `%APPDATA%\groovekeys\settings.json`).
 
 ## Development
 
