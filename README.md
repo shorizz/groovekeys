@@ -119,35 +119,6 @@ powershell -ExecutionPolicy Bypass -File uninstall.ps1 -Settings   # removes the
    while you type, when there's no steady beat, and when switched off with
    Ctrl+Alt+G (saved in `%APPDATA%\groovekeys\settings.json`).
 
-## Development
-
-Needs [uv](https://docs.astral.sh/uv/) and the python.org Python 3.12.
-
-```powershell
-uv sync
-uv run python -m groovekeys --preview    # run it here without touching the keyboard (Ctrl+C stops)
-uv run python -m groovekeys --status     # what the running copy is doing
-uv run python -m groovekeys.cli          # developer version (--beats every|half|accent|off, --log FILE)
-uv run python -m pytest                  # tests (not pytest.exe: Smart App Control blocks it)
-```
-
-Put the model files in `models/beat_this/` (see `install.ps1` for the URLs and
-fingerprints).
-
-The installer installs the exact library versions in `requirements.lock.txt`, each
-checked against its SHA-256. After changing dependencies, refresh it with
-`uv export --format requirements-txt --no-dev --no-emit-project --no-header -o requirements.lock.txt`.
-
-Tools used while tuning:
-
-- `probe/probe_windows.ps1`: checks the keyboard light and how fast it can switch
-- `groovekeys.record`: saves what groovekeys hears to a WAV
-- `groovekeys.tap`: tap along to a recording to make an answer key
-- [`experiments/`](experiments): things tried along the way and not used by the app
-  (home-made beat trackers, snare detection, a kick filter, and the light tests that
-  found the in-between brightness). Run them from the project folder, e.g.
-  `uv run python -m experiments.staircase`.
-
 ## Credits
 
 - [QWERTYgroove](https://github.com/zaenae/QWERTYgroove) by zz (MIT): the idea, and
